@@ -15,6 +15,7 @@ import {
 } from './ui/dropdown-menu';
 import { cn, formatRelativeTime, sanitizeMarkdownForDisplay } from '../lib/utils';
 import { PhaseProgressIndicator } from './PhaseProgressIndicator';
+import { SubtaskList } from './SubtaskList';
 import {
   TASK_CATEGORY_LABELS,
   TASK_CATEGORY_COLORS,
@@ -543,6 +544,11 @@ export const TaskCard = memo(function TaskCard({
               isRunning={isRunning}
             />
           </div>
+        )}
+
+        {/* Subtask List - Enhanced visualization with dependencies */}
+        {task.subtasks.length > 0 && (
+          <SubtaskList subtasks={task.subtasks} />
         )}
 
         {/* Footer */}

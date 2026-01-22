@@ -42,6 +42,7 @@ export interface Subtask {
   description: string;
   status: SubtaskStatus;
   files: string[];
+  depends_on?: string[];  // IDs of subtasks that must complete before this one starts
   verification?: {
     type: 'command' | 'browser';
     run?: string;
