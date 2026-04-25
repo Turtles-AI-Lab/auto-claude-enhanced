@@ -695,6 +695,150 @@ class TestTokenDecryption:
         assert result == token
 
 
+class TestPlatformDecryptStubs:
+    """Tests for the platform-specific _decrypt_token_* implementations."""
+
+    def test_macos_decrypt_returns_keychain_token(self, monkeypatch):
+        """macOS decrypt returns the plaintext token from Keychain when present."""
+        from core import auth
+
+        monkeypatch.setattr(auth, "is_macos", lambda: True)
+        monkeypatch.setattr(auth, "is_linux", lambda: False)
+        monkeypatch.setattr(auth, "is_windows", lambda: False)
+        monkeypatch.setattr(
+            auth,
+            "_get_token_from_macos_keychain",
+            lambda: "sk-ant-oat01-real-token",
+        )
+
+        result = auth.decrypt_token("enc:" + "x" * 32)
+        assert result == "sk-ant-oat01-real-token"
+
+    def test_macos_decrypt_raises_clear_error_when_keychain_empty(self, monkeypatch):
+        """macOS decrypt raises a helpful ValueError when keychain has no token."""
+        from core import auth
+
+        monkeypatch.setattr(auth, "is_macos", lambda: True)
+        monkeypatch.setattr(auth, "is_linux", lambda: False)
+        monkeypatch.setattr(auth, "is_windows", lambda: False)
+        monkeypatch.setattr(auth, "_get_token_from_macos_keychain", lambda: None)
+        monkeypatch.setattr(auth.shutil, "which", lambda _: "/usr/local/bin/claude")
+
+        with pytest.raises(ValueError) as exc_info:
+            auth.decrypt_token("enc:" + "x" * 32)
+
+        msg = str(exc_info.value)
+        assert "Keychain" in msg
+        assert "claude setup-token" in msg
+
+    def test_windows_decrypt_returns_credential_file_token(self, monkeypatch):
+        """Windows decrypt returns the plaintext token from credentials file."""
+        from core import auth
+
+        monkeypatch.setattr(auth, "is_macos", lambda: False)
+        monkeypatch.setattr(auth, "is_linux", lambda: False)
+        monkeypatch.setattr(auth, "is_windows", lambda: True)
+        monkeypatch.setattr(
+            auth,
+            "_get_token_from_windows_credential_files",
+            lambda: "sk-ant-oat01-windows-token",
+        )
+
+        result = auth.decrypt_token("enc:" + "y" * 32)
+        assert result == "sk-ant-oat01-windows-token"
+
+    def test_windows_decrypt_raises_clear_error_when_files_missing(self, monkeypatch):
+        """Windows decrypt raises a helpful ValueError when no credentials file exists."""
+        from core import auth
+
+        monkeypatch.setattr(auth, "is_macos", lambda: False)
+        monkeypatch.setattr(auth, "is_linux", lambda: False)
+        monkeypatch.setattr(auth, "is_windows", lambda: True)
+        monkeypatch.setattr(
+            auth, "_get_token_from_windows_credential_files", lambda: None
+        )
+
+        with pytest.raises(ValueError) as exc_info:
+            auth.decrypt_token("enc:" + "y" * 32)
+
+        msg = str(exc_info.value)
+        assert ".credentials.json" in msg
+        assert "claude setup-token" in msg
+
+    def test_linux_decrypt_returns_secret_service_token(self, monkeypatch):
+        """Linux decrypt returns the plaintext token from Secret Service."""
+        from core import auth
+
+        monkeypatch.setattr(auth, "is_macos", lambda: False)
+        monkeypatch.setattr(auth, "is_linux", lambda: True)
+        monkeypatch.setattr(auth, "is_windows", lambda: False)
+        monkeypatch.setattr(auth, "secretstorage", object())
+        monkeypatch.setattr(
+            auth,
+            "_get_token_from_linux_secret_service",
+            lambda: "sk-ant-oat01-linux-token",
+        )
+
+        result = auth.decrypt_token("enc:" + "z" * 32)
+        assert result == "sk-ant-oat01-linux-token"
+
+    def test_linux_decrypt_falls_back_to_config_dir_when_no_dbus(self, monkeypatch):
+        """Linux decrypt falls back to plaintext config file when DBus is unavailable."""
+        from core import auth
+
+        monkeypatch.setattr(auth, "is_macos", lambda: False)
+        monkeypatch.setattr(auth, "is_linux", lambda: True)
+        monkeypatch.setattr(auth, "is_windows", lambda: False)
+        monkeypatch.setattr(auth, "secretstorage", None)
+        monkeypatch.setattr(
+            auth,
+            "_get_token_from_config_dir",
+            lambda _dir: "sk-ant-oat01-file-token",
+        )
+
+        result = auth.decrypt_token("enc:" + "z" * 32)
+        assert result == "sk-ant-oat01-file-token"
+
+    def test_linux_decrypt_raises_clear_error_when_no_sources(self, monkeypatch):
+        """Linux decrypt raises a helpful ValueError when no token source is available."""
+        from core import auth
+
+        monkeypatch.setattr(auth, "is_macos", lambda: False)
+        monkeypatch.setattr(auth, "is_linux", lambda: True)
+        monkeypatch.setattr(auth, "is_windows", lambda: False)
+        monkeypatch.setattr(auth, "secretstorage", None)
+        monkeypatch.setattr(auth, "_get_token_from_config_dir", lambda _dir: None)
+
+        with pytest.raises(ValueError) as exc_info:
+            auth.decrypt_token("enc:" + "z" * 32)
+
+        msg = str(exc_info.value)
+        assert "secretstorage" in msg
+        assert "claude setup-token" in msg
+
+    def test_decrypted_token_is_not_logged(self, monkeypatch, caplog):
+        """Decryption success/failure paths must not log the token value itself."""
+        import logging
+
+        from core import auth
+
+        secret_token = "sk-ant-oat01-super-secret-do-not-log"
+
+        monkeypatch.setattr(auth, "is_macos", lambda: True)
+        monkeypatch.setattr(auth, "is_linux", lambda: False)
+        monkeypatch.setattr(auth, "is_windows", lambda: False)
+        monkeypatch.setattr(
+            auth, "_get_token_from_macos_keychain", lambda: secret_token
+        )
+
+        with caplog.at_level(logging.DEBUG, logger="core.auth"):
+            result = auth.decrypt_token("enc:" + "x" * 32)
+
+        assert result == secret_token
+        for record in caplog.records:
+            assert secret_token not in record.getMessage()
+
+
 class TestValidateTokenNotEncrypted:
     """Tests for validate_token_not_encrypted function."""
 

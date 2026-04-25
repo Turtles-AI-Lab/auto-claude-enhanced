@@ -241,24 +241,29 @@ def _decrypt_token_macos(encrypted_data: str) -> str:
     Raises:
         ValueError: If decryption fails or Claude CLI not available
     """
-    # Verify Claude CLI is installed (required for future decryption implementation)
+    # The encrypted blob ciphering scheme is internal to Claude Code CLI and not
+    # publicly documented, so we can't decrypt the bytes directly. However,
+    # `claude setup-token` always also stores the plaintext OAuth token in the
+    # macOS Keychain under "Claude Code-credentials" - reading from there gives
+    # us the same value the user authenticated with.
+    token = _get_token_from_macos_keychain()
+    if token:
+        return token
+
     if not shutil.which("claude"):
         raise ValueError(
-            "Claude Code CLI not found. Please install it from https://code.claude.com"
+            "Cannot decrypt token: Claude Code CLI not found.\n"
+            "Install it from https://code.claude.com, then run: claude setup-token"
         )
 
-    # The Claude Code CLI handles token decryption internally when it runs
-    # We can trigger this by running a simple command that requires authentication
-    # and capturing the decrypted token from the environment it sets up
-    #
-    # However, there's no direct CLI command to decrypt tokens.
-    # The SDK should handle this automatically when it receives encrypted tokens.
-    raise NotImplementedError(
-        "Encrypted tokens in environment variables are not supported. "
-        "Please use one of these options:\n"
-        "  1. Run 'claude setup-token' to store token in system keychain\n"
-        "  2. Set CLAUDE_CODE_OAUTH_TOKEN to a plaintext token in .env file\n\n"
-        "Note: This requires Claude Agent SDK >= 0.1.19"
+    raise ValueError(
+        "Cannot decrypt token: no plaintext token found in macOS Keychain.\n\n"
+        "To fix:\n"
+        "  1. Run: claude setup-token  (stores plaintext token in Keychain)\n"
+        "  2. If access is denied, grant Terminal/your shell Full Disk Access in "
+        "System Settings > Privacy & Security\n"
+        "  3. Or set CLAUDE_CODE_OAUTH_TOKEN to a plaintext sk-ant-oat01-... "
+        "token in your .env file"
     )
 
 
@@ -275,20 +280,41 @@ def _decrypt_token_linux(encrypted_data: str) -> str:
     Raises:
         ValueError: If decryption fails or dependencies not available
     """
-    # Linux token decryption requires secretstorage library
+    # Try secret-service first (gnome-keyring/kwallet via DBus). Headless servers
+    # and minimal containers won't have DBus running, so we then fall back to the
+    # plaintext credentials file Claude Code writes to the config dir.
+    if secretstorage is not None:
+        token = _get_token_from_linux_secret_service()
+        if token:
+            return token
+
+    config_dir = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser(
+        "~/.claude"
+    )
+    token = _get_token_from_config_dir(config_dir)
+    if token and not is_encrypted_token(token):
+        return token
+
     if secretstorage is None:
         raise ValueError(
-            "secretstorage library not found. Install it with: pip install secretstorage"
+            "Cannot decrypt token: secretstorage library not installed and no "
+            "plaintext credentials file found.\n\n"
+            "To fix:\n"
+            "  1. Install: pip install secretstorage  (requires DBus / gnome-keyring or kwallet)\n"
+            "  2. Run: claude setup-token\n"
+            "  3. Or set CLAUDE_CODE_OAUTH_TOKEN to a plaintext sk-ant-oat01-... "
+            "token in your .env file"
         )
 
-    # Similar to macOS, the actual decryption mechanism isn't publicly documented
-    # The Claude Agent SDK should handle this automatically
-    raise NotImplementedError(
-        "Encrypted tokens in environment variables are not supported. "
-        "Please use one of these options:\n"
-        "  1. Run 'claude setup-token' to store token in system keychain\n"
-        "  2. Set CLAUDE_CODE_OAUTH_TOKEN to a plaintext token in .env file\n\n"
-        "Note: This requires Claude Agent SDK >= 0.1.19"
+    raise ValueError(
+        "Cannot decrypt token: no plaintext token found in Linux Secret Service "
+        "or config directory.\n\n"
+        "To fix:\n"
+        "  1. Run: claude setup-token\n"
+        "  2. If on a headless server (no DBus), ensure ~/.claude/.credentials.json "
+        "exists, or set CLAUDE_CONFIG_DIR to its location\n"
+        "  3. Or set CLAUDE_CODE_OAUTH_TOKEN to a plaintext sk-ant-oat01-... "
+        "token in your .env file"
     )
 
 
@@ -305,14 +331,20 @@ def _decrypt_token_windows(encrypted_data: str) -> str:
     Raises:
         ValueError: If decryption fails
     """
-    # Windows token decryption from Credential Manager or .credentials.json
-    # The Claude Agent SDK should handle this automatically
-    raise NotImplementedError(
-        "Encrypted tokens in environment variables are not supported. "
-        "Please use one of these options:\n"
-        "  1. Run 'claude setup-token' to store token in system keychain\n"
-        "  2. Set CLAUDE_CODE_OAUTH_TOKEN to a plaintext token in .env file\n\n"
-        "Note: This requires Claude Agent SDK >= 0.1.19"
+    # Claude Code on Windows writes a plaintext credentials JSON under
+    # %USERPROFILE%\.claude\ rather than using DPAPI. The encrypted blob is not
+    # decryptable in isolation, so we read the plaintext file the CLI maintains.
+    token = _get_token_from_windows_credential_files()
+    if token:
+        return token
+
+    raise ValueError(
+        "Cannot decrypt token: no plaintext token found in Windows credential files.\n\n"
+        "To fix:\n"
+        "  1. Run: claude setup-token  (writes %USERPROFILE%\\.claude\\.credentials.json)\n"
+        "  2. Verify the file is readable by your user account\n"
+        "  3. Or set CLAUDE_CODE_OAUTH_TOKEN to a plaintext sk-ant-oat01-... "
+        "token in your .env file"
     )
 
 
